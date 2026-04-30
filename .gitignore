@@ -1,0 +1,17 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/
+cache/*.json
+cache/*.png
+cache/*.jpg
+cache/images/
+output/*.epub
+output/*.pdf
+input/*.pdf
+!input/.gitkeep
+!cache/.gitkeep
+!output/.gitkeep
+.DS_Store
+*.log

@@ -1,0 +1,38 @@
+book:
+  title_en: "Book Title"
+  title_tr: "Kitap Başlığı"
+  author: "Author Name"
+  language_source: "en"
+  language_target: "tr"
+  identifier: "gulotator2000-book-001"
+
+pdf_input:
+  path: "input/book.pdf"
+  page_start: null
+  page_end: null
+
+render:
+  dpi: 200
+  format: "png"
+  out_dir: "cache/pages"
+
+gemini:
+  model: "gemini-2.5-flash"
+  temperature: 0.2
+  thinking_budget: 0
+  max_concurrent: 4
+  max_retries: 5
+  retry_min_wait_s: 2
+  retry_max_wait_s: 60
+
+cache:
+  json_dir: "cache/json"
+  images_dir: "cache/images"
+
+output:
+  epub_path: "output/book_en.epub"
+  pdf_path: "output/book_tr.pdf"
+
+context:
+  prev_page_chars: 600
+  glossary_path: "glossary.yaml"
