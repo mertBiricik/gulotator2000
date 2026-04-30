@@ -1,23 +1,23 @@
 # gulotator2000
 
-PDF kitap çevirici. Bir İngilizce PDF kitabı alır; iki çıktı üretir:
+PDF book translator. Takes an English PDF book and produces two outputs:
 
-- İngilizce EPUB (orijinal yapıyla)
-- Türkçe PDF (aynı yapıyla, çevrilmiş)
+- An English EPUB (preserving the book's structure)
+- A Turkish PDF (same structure, translated)
 
-Çeviri motoru: Gemini 2.5 Flash. Her sayfa görüntüsü modele tek istekle gönderilir; yapısal JSON yanıt alınır; iki çıktı bu JSON'lardan derlenir.
+Translation engine: Gemini 2.5 Flash. Each page is rendered as an image and sent to the model in a single request; the model returns a structured JSON response; both outputs are assembled from those JSON files.
 
 ## Pipeline
 
-1. PDF -> sayfa görüntüleri (PyMuPDF)
-2. Sayfa görüntüsü -> Gemini 2.5 Flash -> yapısal JSON (PageOutput)
-3. Yanıtlar `cache/json/page_NNNN.json` olarak diske önbelleklenir
-4. JSON'lar -> İngilizce EPUB (ebooklib)
-5. JSON'lar -> Türkçe PDF (WeasyPrint)
+1. PDF -> page images (PyMuPDF)
+2. Page image -> Gemini 2.5 Flash -> structured JSON (`PageOutput`)
+3. Responses cached to disk as `cache/{slug}/json/page_NNNN.json`
+4. JSONs -> English EPUB (ebooklib)
+5. JSONs -> Turkish PDF (WeasyPrint)
 
-Önbellek sayesinde işlem yarıda kalırsa kaldığı yerden devam eder. Sözlük (`glossary.yaml`) çeviri tutarlılığı için sayfa boyunca biriktirilir.
+The cache lets you resume after an interruption: re-running the pipeline only sends pages that are not already cached. A cumulative glossary (`cache/{slug}/glossary.yaml`) keeps terminology consistent across pages.
 
-## Kurulum
+## Installation
 
 ```bash
 python -m venv .venv
@@ -25,67 +25,67 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-WeasyPrint için sistem bağımlılıkları (Fedora):
+WeasyPrint system dependencies (Fedora):
 
 ```bash
 sudo dnf install -y pango cairo gdk-pixbuf2 libffi-devel
 ```
 
-API anahtarı:
+API key:
 
 ```bash
 cp .env.example .env
-echo "GEMINI_API_KEY=..." > .env
+echo "GEMINI_API_KEY=..." >> .env
 ```
 
-## Kullanım
+## Usage
 
-### Yeni bir kitap için config'i otomatik üret
+### Auto-generate the config for a new book
 
-PDF'i `input/` dizinine yerleştir (dosya adı serbest), sonra:
+Drop the PDF into the `input/` directory (any filename), then run:
 
 ```bash
 python -m src.pipeline init
 ```
 
-`init` komutu şunları yapar:
+The `init` command:
 
-- `input/` içindeki PDF'i otomatik bulur (veya `--pdf` ile belirt)
-- PDF metadata'sından (`/Info` sözlüğü) başlık ve yazarı okur
-- Başlıktan slug üretir (örn. `mit-introduction-to-algorithms`)
-- Slug'a göre `cache/{slug}/...` ve `output/{slug}_*.epub|pdf` yollarını ayarlar
-- Yeni bir UUID identifier üretir
-- Eski `config.yaml`'ı `config.yaml.bak`'a alır
-- Yeni `config.yaml`'ı yazar
+- Auto-discovers the PDF in `input/` (or pass `--pdf`)
+- Reads title and author from the PDF metadata (`/Info` dictionary)
+- Builds a slug from the title (e.g. `mit-introduction-to-algorithms`)
+- Sets slug-scoped paths (`cache/{slug}/...`, `output/{slug}_*.epub|pdf`)
+- Generates a fresh UUID identifier
+- Backs up the existing `config.yaml` to `config.yaml.bak`
+- Writes the new `config.yaml`
 
-PDF metadata'sı zayıf veya eksikse Gemini'ye ilk sayfaları sorarak başlık/yazar/Türkçe başlık tespit ettirebilirsin:
+If the PDF metadata is missing or weak, ask Gemini to identify the title/author and a Turkish title from the first pages:
 
 ```bash
 python -m src.pipeline init --detect-with-gemini
 ```
 
-Önceki kitabın cache + output dosyalarını tamamen temizlemek için:
+To wipe the previous book's cache + outputs at the same time:
 
 ```bash
 python -m src.pipeline init --detect-with-gemini --clean
 ```
 
-Diğer faydalı bayraklar:
+Other useful flags:
 
-- `--pdf path/to/book.pdf` belirli bir PDF zorla
-- `--slug benim-slugum` slug'ı el ile belirle
-- `--no-backup` eski config'i yedeklemeden üzerine yaz
-- `--print-config` üretilen config'i stdout'a yaz
+- `--pdf path/to/book.pdf` force a specific PDF
+- `--slug my-slug` override the auto-generated slug
+- `--no-backup` overwrite without backing up the existing config
+- `--print-config` echo the generated config to stdout
 
-### Pipeline çalıştırma
+### Running the pipeline
 
-`init` sonrası tek komutla tüm pipeline:
+After `init`, the whole pipeline in one command:
 
 ```bash
 python -m src.pipeline all
 ```
 
-Aşamalı:
+Or step by step:
 
 ```bash
 python -m src.pipeline render
@@ -94,7 +94,7 @@ python -m src.pipeline build-epub
 python -m src.pipeline build-pdf
 ```
 
-Belirli sayfa aralığı (test için):
+A small page range (for testing):
 
 ```bash
 python -m src.pipeline render --page-start 1 --page-end 5
@@ -103,20 +103,20 @@ python -m src.pipeline build-epub
 python -m src.pipeline build-pdf
 ```
 
-### Birden fazla kitap
+### Multiple books
 
-Her kitap için sırayla:
+For each new book:
 
-1. Önceki kitabın PDF'ini `input/` dizininden çıkar.
-2. Yeni PDF'i `input/` içine koy.
-3. `python -m src.pipeline init --detect-with-gemini` (yeni config + yeni slug + yeni cache dizini).
+1. Remove the previous PDF from `input/`.
+2. Drop the new PDF into `input/`.
+3. `python -m src.pipeline init --detect-with-gemini` (new config, new slug, new cache directory).
 4. `python -m src.pipeline all`.
 
-Slug'a göre cache ayrıldığı için kitaplar birbirinin önbelleğini bozmaz; istersen eski bir kitaba geri dönüp `init --slug eski-slug` ile config'i geri yazabilirsin.
+Because the cache is partitioned by slug, books never collide. To return to a previous book, run `init --slug previous-slug` and the existing `cache/previous-slug/` is reused; partially completed translations resume from where they stopped.
 
-## Yapı
+## Layout
 
-`init` komutu çalıştırıldıktan sonra slug'a göre dizinler oluşur:
+After `init` creates a slug-scoped layout:
 
 ```
 gulotator2000/
@@ -131,25 +131,25 @@ gulotator2000/
 │   ├── {slug}_en.epub
 │   └── {slug}_tr.pdf
 ├── src/
-│   ├── schema.py        # Pydantic modelleri (Gemini response_schema)
-│   ├── prompts.py       # sistem promptu + sayfa promptu
-│   ├── render.py        # PyMuPDF: sayfa render + image extract
-│   ├── translate.py     # async Gemini istemci, retry, cache
-│   ├── glossary.py      # birikimli sözlük
-│   ├── setup.py         # init: PDF + Gemini ile metadata tespit, config üret
+│   ├── schema.py        # Pydantic models (Gemini response_schema)
+│   ├── prompts.py       # system prompt + per-page user prompt
+│   ├── render.py        # PyMuPDF: page render + image extract
+│   ├── translate.py     # async Gemini client, retry, cache
+│   ├── glossary.py      # cumulative glossary
+│   ├── setup.py         # init: PDF + Gemini metadata detection, config writer
 │   ├── build_epub.py
 │   ├── build_pdf.py
 │   └── pipeline.py      # CLI: init | render | translate | build-epub | build-pdf | all
-├── assets/css/pdf.css   # WeasyPrint paged-media stilleri
-├── config.yaml          # init tarafından üretilir; eski sürüm config.yaml.bak
+├── assets/css/pdf.css   # WeasyPrint paged-media stylesheet
+├── config.yaml          # generated by init; previous version saved as config.yaml.bak
 └── requirements.txt
 ```
 
-## Önemli Notlar
+## Notes
 
-- Modelin sayfa görüntüsünü gördüğü için tablo, formül ve şekil yapısı korunur. Sadece metin gönderme yaklaşımına göre belirgin avantaj.
-- Formüller `latex_source` alanında LaTeX olarak tutulur. EPUB'ta `$$...$$` olarak yazılır (okuyucunun MathJax desteğine bağlı). PDF'te şu an düz LaTeX kaynağı render edilir; KaTeX ön-rendering eklenmesi açık bir geliştirme noktası.
-- Kod blokları çevrilmez (kural ile zorlanır).
-- Her sayfanın yanıtı diske yazıldığı için yarıda kesintide aynı komut yeniden çalıştırıldığında yalnızca eksik sayfalar API'ya gider.
-- `glossary.yaml` boş başlar; her sayfanın yeni terimleri otomatik olarak eklenir. İsterseniz baştan zorunlu terim çevirileri ekleyebilirsiniz.
-- Eşzamanlı istek sayısı `config.yaml` içindeki `gemini.max_concurrent` ile ayarlanır. Rate limit hatalarında değeri düşür.
+- Because the model sees the rendered page image, table, equation, and figure structure is preserved much better than text-only extraction.
+- Equations are stored as LaTeX in the `latex_source` field. EPUB writes them as `$$...$$` (depends on the reader's MathJax support). The PDF currently renders the raw LaTeX source; pre-rendering with KaTeX/MathJax to SVG is an obvious next improvement.
+- Code blocks are not translated (enforced by the system prompt).
+- Each page response is persisted to disk, so an interrupted run can be resumed by re-invoking the same command.
+- `cache/{slug}/glossary.yaml` starts empty; new domain-specific terms accumulate automatically. You can also pre-populate required term mappings by editing this file before running `translate`.
+- Concurrent request count is `gemini.max_concurrent` in `config.yaml`. Lower it if you hit rate limits.
