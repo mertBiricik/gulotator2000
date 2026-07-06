@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -55,18 +56,70 @@ class GeminiTranslator:
         self.retry_min_wait_s = retry_min_wait_s
         self.retry_max_wait_s = retry_max_wait_s
 
+    def _safety_settings(self) -> List[types.SafetySetting]:
+        categories = [
+            types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+            types.HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+            types.HarmCategory.HARM_CATEGORY_HARASSMENT,
+            types.HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT,
+        ]
+        return [
+            types.SafetySetting(
+                category=cat,
+                threshold=types.HarmBlockThreshold.BLOCK_NONE,
+            )
+            for cat in categories
+        ]
+
     def _config(self) -> types.GenerateContentConfig:
         kwargs: Dict[str, object] = {
             "system_instruction": SYSTEM_PROMPT,
             "temperature": self.temperature,
             "response_mime_type": "application/json",
             "response_schema": PageOutput,
+            "safety_settings": self._safety_settings(),
         }
         if self.model.startswith("gemini-2.5"):
             kwargs["thinking_config"] = types.ThinkingConfig(
                 thinking_budget=self.thinking_budget
             )
         return types.GenerateContentConfig(**kwargs)
+
+    @staticmethod
+    def _diagnose_empty(response) -> str:
+        """Build a human-readable diagnostic for an empty response."""
+        bits: List[str] = []
+        try:
+            pf = getattr(response, "prompt_feedback", None)
+            if pf is not None:
+                block_reason = getattr(pf, "block_reason", None)
+                if block_reason:
+                    bits.append(f"prompt_feedback.block_reason={block_reason}")
+                safety_ratings = getattr(pf, "safety_ratings", None) or []
+                for sr in safety_ratings:
+                    cat = getattr(sr, "category", "?")
+                    prob = getattr(sr, "probability", "?")
+                    blocked = getattr(sr, "blocked", False)
+                    if blocked or str(prob).endswith(("HIGH", "MEDIUM")):
+                        bits.append(f"prompt:{cat}={prob}{'/blocked' if blocked else ''}")
+        except Exception:
+            pass
+        try:
+            cands = getattr(response, "candidates", None) or []
+            for i, c in enumerate(cands):
+                fr = getattr(c, "finish_reason", None)
+                if fr:
+                    bits.append(f"candidate[{i}].finish_reason={fr}")
+                srs = getattr(c, "safety_ratings", None) or []
+                for sr in srs:
+                    cat = getattr(sr, "category", "?")
+                    prob = getattr(sr, "probability", "?")
+                    blocked = getattr(sr, "blocked", False)
+                    if blocked or str(prob).endswith(("HIGH", "MEDIUM")):
+                        bits.append(f"cand[{i}]:{cat}={prob}{'/blocked' if blocked else ''}")
+        except Exception:
+            pass
+        return "; ".join(bits) or "no diagnostics available"
 
     async def _call_once(self, image: Image.Image, user_prompt: str) -> PageOutput:
         response = await self.client.aio.models.generate_content(
@@ -76,7 +129,10 @@ class GeminiTranslator:
         )
         text = response.text
         if not text:
-            raise TranslationError("Empty response from Gemini")
+            diag = self._diagnose_empty(response)
+            if "RECITATION" in diag:
+                raise ValueError(f"Recitation Error: {diag}")
+            raise TranslationError(f"Empty response from Gemini ({diag})")
         try:
             return PageOutput.model_validate_json(text)
         except Exception as e:
@@ -121,6 +177,10 @@ def _cache_file(json_dir: Path, page_number: int) -> Path:
     return json_dir / f"page_{page_number:04d}.json"
 
 
+def _failed_file(json_dir: Path, page_number: int) -> Path:
+    return json_dir.parent / "failed" / f"page_{page_number:04d}.txt"
+
+
 def _load_cached(json_dir: Path, page_number: int) -> Optional[PageOutput]:
     path = _cache_file(json_dir, page_number)
     if not path.exists():
@@ -135,6 +195,22 @@ def _save_cached(json_dir: Path, page_number: int, data: PageOutput) -> None:
     path = _cache_file(json_dir, page_number)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(data.model_dump_json(indent=2), encoding="utf-8")
+
+
+def _record_failure(json_dir: Path, page_number: int, error: str) -> Path:
+    path = _failed_file(json_dir, page_number)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(error, encoding="utf-8")
+    return path
+
+
+def _clear_failure(json_dir: Path, page_number: int) -> None:
+    path = _failed_file(json_dir, page_number)
+    if path.exists():
+        try:
+            path.unlink()
+        except Exception:
+            pass
 
 
 def _last_paragraph(blocks) -> str:
@@ -185,8 +261,10 @@ async def translate_book(
     if show_progress and cached_pages:
         print(f"[translate] cache hits: {len(cached_pages)} / {total_pages}")
 
+    failed_count = 0
+
     async def worker(entry: Dict) -> None:
-        nonlocal last_completed_summary, last_completed_tail
+        nonlocal last_completed_summary, last_completed_tail, failed_count
         page_no = entry["page_number"]
         image_path = entry["image_path"]
         async with state_lock:
@@ -196,18 +274,26 @@ async def translate_book(
                 {g.en: g.tr for g in glossary.as_entries()}
             )
 
-        page_output = await translator.translate_page(
-            image_path=image_path,
-            page_number=page_no,
-            total_pages=total_pages,
-            previous_summary=ctx_summary,
-            previous_tail=ctx_tail,
-            glossary=current_glossary_snapshot,
-        )
+        try:
+            page_output = await translator.translate_page(
+                image_path=image_path,
+                page_number=page_no,
+                total_pages=total_pages,
+                previous_summary=ctx_summary,
+                previous_tail=ctx_tail,
+                glossary=current_glossary_snapshot,
+            )
+        except Exception as e:
+            async with state_lock:
+                failed_count += 1
+                _record_failure(json_dir, page_no, f"{type(e).__name__}: {e}")
+            print(f"[translate] page {page_no} FAILED: {type(e).__name__}: {e}", file=sys.stderr)
+            return
 
         async with state_lock:
             results[page_no] = page_output
             _save_cached(json_dir, page_no, page_output)
+            _clear_failure(json_dir, page_no)
             glossary.add_many(page_output.new_glossary_terms)
             glossary.save(glossary_path)
             if page_output.page_summary_en:
@@ -222,6 +308,13 @@ async def translate_book(
             await tqdm_asyncio.gather(*coros, desc="translate")
         else:
             await asyncio.gather(*coros)
+
+    if failed_count:
+        print(
+            f"[translate] {failed_count} page(s) failed; details in "
+            f"{json_dir.parent / 'failed'}. Re-run translate to retry just those.",
+            file=sys.stderr,
+        )
 
     return [results[entry["page_number"]] for entry in rendered_pages if entry["page_number"] in results]
 

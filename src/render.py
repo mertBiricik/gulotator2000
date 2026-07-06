@@ -71,11 +71,11 @@ def extract_page_images(
         results: List[Tuple[int, Path]] = []
         for local_idx, info in enumerate(infos):
             xref = info[0]
-            base = doc.extract_image(xref)
-            ext = base.get("ext", "png")
-            path = out_dir / f"p{page_number:04d}_img{local_idx:02d}.{ext}"
-            with open(path, "wb") as f:
-                f.write(base["image"])
+            pix = fitz.Pixmap(doc, xref)
+            if pix.colorspace and pix.colorspace.name not in (fitz.csRGB.name, fitz.csGRAY.name):
+                pix = fitz.Pixmap(fitz.csRGB, pix)
+            path = out_dir / f"p{page_number:04d}_img{local_idx:02d}.png"
+            pix.save(str(path))
             results.append((local_idx, path))
         return results
     finally:

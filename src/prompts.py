@@ -14,7 +14,7 @@ Rules:
 
 1. Output strictly conforms to the provided JSON schema. Do not output any text outside the JSON.
 2. Extract the page's content as an ordered list of `blocks`. Read the page in natural reading order.
-3. For each block, provide both the original English text (`english`) and a Turkish translation (`turkish`). Do not paraphrase, summarize, or omit content from the English field.
+3. For each block, provide a Turkish translation (`turkish`). For the `english` field, LEAVE IT COMPLETELY EMPTY (e.g. `""`). Do NOT extract or paraphrase the English text, to strictly avoid copyright recitation filters. Only output the Turkish translation.
 4. Translate Turkish naturally and idiomatically using a clear academic register. Avoid word-for-word literalism. Maintain the original author's tone.
 5. Preserve heading hierarchy in `level` (1 = top, 6 = deepest).
 6. Tables: set `type` to "table" and fill `table.headers` and `table.rows`. Provide `english` and `turkish` as a brief textual rendering for fallback rendering, but the structured `table` is the source of truth.

@@ -15,3 +15,12 @@ input/*.pdf
 !output/.gitkeep
 .DS_Store
 *.log
+
+# large inputs/outputs and generated artifacts
+input/*.epub
+notebooklm_ready/
+cache/book/
+cache/epub_extract/
+cache/*.txt
+all_files.txt
+done_files.txt

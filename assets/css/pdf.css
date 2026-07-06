@@ -24,15 +24,18 @@ html { font-size: 11pt; }
 
 body {
   font-family: "EB Garamond", "Source Serif 4", "Liberation Serif", "DejaVu Serif", Georgia, serif;
-  line-height: 1.5;
+  line-height: 1.4;
   text-rendering: optimizeLegibility;
   hyphens: auto;
   text-align: justify;
+  column-count: 2;
+  column-gap: 8mm;
 }
 
 h1.chapter-title {
   string-set: chapter-title content();
   page-break-before: always;
+  column-span: all;
   font-size: 22pt;
   margin: 0 0 1em 0;
   text-align: left;
@@ -98,6 +101,7 @@ figcaption { font-style: italic; color: #444; font-size: 0.92em; margin-top: 0.3
 .title-block {
   text-align: center;
   margin-top: 30%;
+  column-span: all;
 }
 .title-block h1 { font-size: 28pt; margin: 0; }
 .title-block .author { margin-top: 1em; font-size: 14pt; color: #444; }
